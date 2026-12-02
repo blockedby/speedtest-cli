@@ -1,82 +1,64 @@
 #!/usr/bin/env node
-// Замер скорости скачивания: серия GET-запросов к одному адресу.
-// Скорость в Мбит/с = байты * 8 / секунды / 1 000 000 (десятичные мегабиты, как в speedtest).
+// Замер скорости скачивания: 10 запросов по очереди к одному адресу.
+// Скорость в Мбит/с = байты * 8 / секунды / 1 000 000.
 
-const { parseArgs, USAGE } = require("./lib/args");
-const { runBenchmark } = require("./lib/measure");
-const { summarize } = require("./lib/stats");
-const {
-  createProgress,
-  header,
-  resultLine,
-  summaryText,
-  smallResponseWarning,
-  jsonReport,
-} = require("./lib/output");
+const DEFAULT_URL = "https://proof.ovh.net/files/10Mb.dat";
+const REQUESTS = 10;
+const TIMEOUT_MS = 60_000;
+const SMALL_RESPONSE_BYTES = 1_000_000;
 
-async function main() {
-  let options;
-  try {
-    options = parseArgs(process.argv.slice(2));
-  } catch (err) {
-    console.error(`Ошибка: ${err.message}\n\n${USAGE}`);
-    return 2;
-  }
-  if (options.help) {
-    console.log(USAGE);
-    return 0;
+// Один запрос: время от отправки до последнего байта тела и число байт тела.
+async function measure(url) {
+  const start = performance.now();
+  const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!response.ok) {
+    throw new Error(`сервер ответил ${response.status} ${response.statusText}`);
   }
 
-  // Прогресс только в живом терминале и не в режиме JSON.
-  const progress = createProgress(process.stderr, options.progress && !options.json && process.stderr.isTTY);
-  const print = (line) => {
-    if (options.json) return;
-    progress.clear();
-    console.log(line);
-  };
-
-  print(header(options));
-
-  // Размер ответа узнаём из первого же завершённого запроса — без отдельного HEAD,
-  // который сервер может не поддерживать или ответить без Content-Length.
-  const warnings = [];
-  const checkSize = (result) => {
-    if (warnings.length > 0) return;
-    const warning = smallResponseWarning(result.bytes);
-    if (!warning) return;
-    warnings.push(warning);
-    if (!options.json) {
-      progress.clear();
-      console.error(warning);
-    }
-  };
-
-  let run;
-  try {
-    run = await runBenchmark(options, {
-      onPhase: (phase) => progress.start(phase === "warmup" ? "прогрев" : "замер"),
-      onBytes: (n) => progress.add(n),
-      onResult: (index, result) => {
-        print(resultLine(index, result));
-        checkSize(result);
-      },
-    });
-  } catch (err) {
-    progress.clear();
-    console.error(`Запрос ${err.label ?? "?"} не удался: ${err.message}`);
-    return 1;
+  // Читаем тело потоком и считаем байты, не храня файл в памяти.
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.length;
   }
-  progress.clear();
-
-  const summary = summarize(run.results, run.wallSeconds);
-  if (options.json) {
-    console.log(jsonReport(options, run.results, summary, warnings));
-  } else {
-    console.log(summaryText(summary, options.count));
-  }
-  return 0;
+  return { bytes, seconds: (performance.now() - start) / 1000 };
 }
 
-main().then((code) => {
-  process.exitCode = code;
-});
+async function main() {
+  const url = process.argv[2] ?? DEFAULT_URL;
+  try {
+    new URL(url);
+  } catch {
+    console.error(`Некорректный адрес: ${url}`);
+    process.exit(2);
+  }
+
+  console.log(`Адрес: ${url}`);
+  let totalBytes = 0;
+  let totalSeconds = 0;
+
+  for (let i = 1; i <= REQUESTS; i++) {
+    let result;
+    try {
+      result = await measure(url);
+    } catch (err) {
+      // fetch прячет настоящую причину (ECONNREFUSED, DNS и т. п.) в err.cause.
+      console.error(`Запрос ${i} не удался: ${err.cause?.message ?? err.message}`);
+      process.exit(1);
+    }
+    totalBytes += result.bytes;
+    totalSeconds += result.seconds;
+    console.log(`Запрос ${i}/${REQUESTS}: ${result.seconds.toFixed(3)} с, ${(result.bytes / 1e6).toFixed(2)} МБ`);
+
+    if (i === 1 && result.bytes < SMALL_RESPONSE_BYTES) {
+      console.warn("Внимание: ответ меньше 1 МБ, время уйдёт в основном на соединение, скорость будет занижена.");
+    }
+  }
+
+  const mbps = (totalBytes * 8) / totalSeconds / 1e6;
+  console.log("");
+  console.log(`Среднее время запроса: ${(totalSeconds / REQUESTS).toFixed(3)} с`);
+  console.log(`Скачано всего:         ${(totalBytes / 1e6).toFixed(2)} МБ (${totalBytes} байт)`);
+  console.log(`Скорость скачивания:   ${mbps.toFixed(2)} Мбит/с`);
+}
+
+main();
