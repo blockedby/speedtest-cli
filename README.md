@@ -6,6 +6,29 @@
 
 Нужен Node.js 18 или новее. Зависимостей нет.
 
+### Одной командой, без клонирования
+
+Linux и macOS: скрипт скачивается и сразу запускается, на диск ничего не сохраняется.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/blockedby/speedtest-cli/main/speedtest.js | node -
+```
+
+Свой адрес передаётся после `node -`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/blockedby/speedtest-cli/main/speedtest.js | node - https://example.com/big.jpg
+```
+
+Windows: команды работают и в PowerShell, и в cmd. Скрипт сохраняется в текущую папку. `curl.exe` встроен в Windows 10 и новее. Писать нужно именно `curl.exe`: в PowerShell `curl` — псевдоним другой команды.
+
+```powershell
+curl.exe -fsSLO https://raw.githubusercontent.com/blockedby/speedtest-cli/main/speedtest.js
+node speedtest.js
+```
+
+### Из клона репозитория
+
 ```bash
 git clone https://github.com/blockedby/speedtest-cli.git
 cd speedtest-cli
