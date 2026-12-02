@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Замер скорости скачивания: 10 запросов по очереди к одному адресу.
-// Скорость в Мбит/с = байты * 8 / секунды / 1 000 000.
+// Скорость в бит/с = байты * 8 / секунды.
 
 const DEFAULT_URL = "https://proof.ovh.net/files/10Mb.dat";
 const REQUESTS = 10;
@@ -24,7 +24,10 @@ async function measure(url) {
 }
 
 async function main() {
-  const url = process.argv[2] ?? DEFAULT_URL;
+  // Аргументы: необязательный адрес и флаг -v / --verbose в любом порядке.
+  const args = process.argv.slice(2);
+  const verbose = args.includes("-v") || args.includes("--verbose");
+  const url = args.find((arg) => !arg.startsWith("-")) ?? DEFAULT_URL;
   try {
     new URL(url);
   } catch {
@@ -32,7 +35,10 @@ async function main() {
     process.exit(2);
   }
 
-  console.log(`Адрес: ${url}`);
+  // Без -v печатаем только итоговую скорость в бит/с, подробности — только с флагом.
+  const log = verbose ? console.log : () => {};
+
+  log(`Адрес: ${url}`);
   let totalBytes = 0;
   let totalSeconds = 0;
 
@@ -47,18 +53,23 @@ async function main() {
     }
     totalBytes += result.bytes;
     totalSeconds += result.seconds;
-    console.log(`Запрос ${i}/${REQUESTS}: ${result.seconds.toFixed(3)} с, ${(result.bytes / 1e6).toFixed(2)} МБ`);
+    log(`Запрос ${i}/${REQUESTS}: ${result.seconds.toFixed(3)} с, ${(result.bytes / 1e6).toFixed(2)} МБ`);
 
+    // Предупреждение идёт в stderr, поэтому не мешает выводу «только число».
     if (i === 1 && result.bytes < SMALL_RESPONSE_BYTES) {
       console.warn("Внимание: ответ меньше 1 МБ, время уйдёт в основном на соединение, скорость будет занижена.");
     }
   }
 
-  const mbps = (totalBytes * 8) / totalSeconds / 1e6;
-  console.log("");
-  console.log(`Среднее время запроса: ${(totalSeconds / REQUESTS).toFixed(3)} с`);
-  console.log(`Скачано всего:         ${(totalBytes / 1e6).toFixed(2)} МБ (${totalBytes} байт)`);
-  console.log(`Скорость скачивания:   ${mbps.toFixed(2)} Мбит/с`);
+  const bitsPerSecond = Math.round((totalBytes * 8) / totalSeconds);
+  if (!verbose) {
+    console.log(bitsPerSecond);
+    return;
+  }
+  log("");
+  log(`Среднее время запроса: ${(totalSeconds / REQUESTS).toFixed(3)} с`);
+  log(`Скачано всего:         ${(totalBytes / 1e6).toFixed(2)} МБ (${totalBytes} байт)`);
+  log(`Скорость скачивания:   ${bitsPerSecond} бит/с (${(bitsPerSecond / 1e6).toFixed(2)} Мбит/с)`);
 }
 
 main();
